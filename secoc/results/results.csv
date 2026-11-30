@@ -1,0 +1,13 @@
+scenario,mode,attacker_frames,attacker_frames_at_gateway,attacker_accepted,attacker_accepted_pct,legit_frames,legit_rejected,legit_rejected_pct,hand_brake_on_pct,rejected_malformed,rejected_auth_failed,rejected_replay,replay_captured,latency_median_ms,latency_p99_ms,latency_samples,bus_legit_frames_per_s,bus_legit_bytes_per_s,bus_legit_load_pct_500k,attribution
+none,passthrough,0,0,0,,498,0,0.0,0.0,0,0,0,,0.2595,1.2172,498,49.56,161.51,0.7243,channel
+none,secoc,0,0,0,,490,0,0.0,0.0,0,0,0,,0.4051,5.2497,490,49.0,391.98,1.0877,channel
+spoofing,passthrough,7376,7376,7376,100.0,498,0,0.0,99.66,0,0,0,,,,,49.75,162.12,0.727,channel
+spoofing,secoc,7388,7388,0,0.0,498,0,0.0,0.0,7388,0,0,,,,,49.6,396.83,1.1012,channel
+fuzzy,passthrough,12,12,12,100.0,498,0,0.0,1.22,0,0,0,,,,,49.64,161.78,0.7255,channel
+fuzzy,secoc,12,12,0,0.0,498,0,0.0,0.0,12,0,0,,,,,49.72,397.79,1.1039,channel
+forgery,passthrough,7335,7335,7335,100.0,498,0,0.0,99.7,0,0,0,,,,,49.68,161.89,0.726,channel
+forgery,secoc,7378,7378,0,0.0,498,0,0.0,0.0,0,7378,0,,,,,49.56,396.45,1.1001,channel
+replay,passthrough,4995,4995,4995,100.0,498,0,0.0,99.68,0,0,0,15,,,,49.72,162.03,0.7266,channel
+replay,secoc,5036,5036,0,0.0,498,0,0.0,0.0,0,5036,0,15,,,,49.78,398.25,1.1052,channel
+replay_fast,passthrough,472,472,472,100.0,498,0,0.0,0.0,0,0,0,,,,,49.58,161.59,0.7246,channel
+replay_fast,secoc,472,472,0,0.0,498,0,0.0,0.0,0,0,472,,,,,49.65,397.17,1.1021,channel
