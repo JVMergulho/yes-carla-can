@@ -1,0 +1,4 @@
+# chave do SecOC-lite: nunca versionar
+*.key
+# ambiente criado pelo reproduce.sh quando não há conda env
+.venv/

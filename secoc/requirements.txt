@@ -1,0 +1,2 @@
+# Dependência nova do plugin SecOC-lite (o resto já está no requirements.txt do projeto)
+cryptography>=3.4
