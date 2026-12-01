@@ -9,7 +9,7 @@
 #                       vcan_car ─► [rx_gateway] ─► vcan0   (telemetria dos sensores)
 # =============================================================================
 
-SECOC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SECOC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PROJECT_ROOT="$(cd "${SECOC_DIR}/.." && pwd)"
 
 CARLA_FOLDER_NAME="${CARLA_FOLDER_NAME:-carla-0-9-15}"
@@ -50,6 +50,8 @@ Opções:
                       Útil para o teste manual com cansend/candump (Checkpoint 2)
   --interfaces-only   só cria as interfaces CAN (para evaluate.py --interface socketcan)
   -h, --help          mostra esta ajuda
+
+Variáveis: PYTHON (interpretador), CONDA_ENV_NAME (padrão: n4s_env), CARLA_FOLDER_NAME, KEY_PATH, MAP
 EOF
 }
 
@@ -73,7 +75,10 @@ export PYTHONPATH="${PROJECT_ROOT}:${PYTHONPATH:-}"
 mkdir -p "${LOG_DIR}"
 
 # Mesmo critério do 1_up_environment.sh para achar o Python do conda env
-if [[ -n "${CONDA_PREFIX}" && "${CONDA_DEFAULT_ENV}" == "${CONDA_ENV_NAME}" ]]; then
+# (PYTHON=/caminho/python força um interpretador específico)
+if [[ -n "${PYTHON:-}" ]]; then
+    PYTHON_EXEC="${PYTHON}"
+elif [[ -n "${CONDA_PREFIX}" && "${CONDA_DEFAULT_ENV}" == "${CONDA_ENV_NAME}" ]]; then
     PYTHON_EXEC="${CONDA_PREFIX}/bin/python"
 else
     PYTHON_EXEC=$(conda env list 2>/dev/null | grep -E "^${CONDA_ENV_NAME}[[:space:]]" | awk '{print $NF"/bin/python"}')
@@ -224,15 +229,15 @@ cat <<EOF
         python3 cyberattacks_module.py --feature hand_brake --period 0.001
 
    4) Replay de frames legítimos (capture enquanto puxa o freio de mão com SPACE):
-        candump -l ${BUS_IF},604:7FF          # Ctrl+C depois de alguns segundos
-        canplayer -I candump-*.log -l i ${ATTACKER_IF}=${BUS_IF}
+        candump -f /tmp/replay.log ${BUS_IF},604:7FF        # Ctrl+C depois de alguns segundos
+        canplayer -I /tmp/replay.log -l i -t -g 1 ${ATTACKER_IF}=${BUS_IF}
 
  Teste rápido sem CARLA (Checkpoint 2):
         candump ${CAR_IF} &
         cansend ${ECU_IF} 604#00      # chega em ${CAR_IF} como 604#00
         cansend ${ATTACKER_IF} 604#01     # NÃO chega em ${CAR_IF}
 
- Para comparar sem defesa:  secoc/down_secure.sh && secoc/up_secure.sh --passthrough
- Para encerrar:             secoc/down_secure.sh
+ Para comparar sem defesa:  secoc/scripts/down_secure.sh && secoc/scripts/up_secure.sh --passthrough
+ Para encerrar:             secoc/scripts/down_secure.sh
 ======================================================================
 EOF

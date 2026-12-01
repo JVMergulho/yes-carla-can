@@ -9,13 +9,13 @@
 #   4. Roda a avaliação: python secoc/evaluate.py --interface virtual
 #   5. Imprime os comandos da demo completa com CARLA
 #
-# Uso: secoc/reproduce.sh [--quick] [--duration S] [--seed N] [--no-install]
+# Uso: secoc/scripts/reproduce.sh [--quick] [--duration S] [--seed N] [--no-install]
 #   --quick       3 s por cenário em vez de 10 (para conferir rápido)
 #   PYTHON=...    força um interpretador específico
 # =============================================================================
 set -euo pipefail
 
-SECOC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SECOC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PROJECT_ROOT="$(cd "${SECOC_DIR}/.." && pwd)"
 CONDA_ENV_NAME="${CONDA_ENV_NAME:-n4s_env}"
 DURATION=10
@@ -108,7 +108,7 @@ step "5/5 Demo completa com CARLA (na VM Linux, com can-utils)"
 # ---------------------------------------------------------------------------
 cat <<'EOF'
   # Terminal 1: ambiente com SecOC (pede sudo; espera o receiver AVTP como o original)
-  secoc/up_secure.sh --map Town01
+  secoc/scripts/up_secure.sh --map Town01
 
   # Terminal 2: painel do gateway            # Terminal 3: barramento compartilhado
   python3 secoc/panel.py                      candump -td vcan0
@@ -117,16 +117,16 @@ cat <<'EOF'
   python3 cyberattacks_module.py --feature hand_brake --period 0.001
 
   # Replay: capture frames legítimos de 0x604 enquanto segura SPACE no vehicle controls ...
-  candump -l vcan0,604:7FF                    # Ctrl+C depois de alguns segundos
+  candump -f /tmp/replay.log vcan0,604:7FF    # Ctrl+C depois de alguns segundos
   # ... e reinjete pelo atacante (vcan1): rejeitado (auth_failed) pelo gateway
-  canplayer -I candump-*.log -l i vcan1=vcan0  # confira a sintaxe com: canplayer -h
+  canplayer -I /tmp/replay.log -l i -t -g 1 vcan1=vcan0  # <envio>=<log>, em rajada
 
   # Baseline sem defesa (mesma topologia): o freio de mão trava, como no Experimento #1
-  secoc/down_secure.sh && secoc/up_secure.sh --passthrough --map Town01
+  secoc/scripts/down_secure.sh && secoc/scripts/up_secure.sh --passthrough --map Town01
   python3 cyberattacks_module.py --feature hand_brake --period 0.001
 
   # Encerrar
-  secoc/down_secure.sh
+  secoc/scripts/down_secure.sh
 EOF
 echo
 echo "Resultados: secoc/results/results.csv, results.json e hand_brake.png"

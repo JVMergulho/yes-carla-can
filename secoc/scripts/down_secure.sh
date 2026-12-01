@@ -11,7 +11,7 @@
 # descarrega o módulo em seguida.
 # =============================================================================
 
-SECOC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SECOC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PROJECT_ROOT="$(cd "${SECOC_DIR}/.." && pwd)"
 LOG_DIR="${SECOC_DIR}/logs"
 CAN_ONLY=0

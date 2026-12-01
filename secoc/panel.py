@@ -32,7 +32,7 @@ def main(argv=None) -> int:
                 if age > 3:
                     lines.append(f"\033[93m (painel parado há {age:.0f} s: o rx_gateway está rodando?)\033[0m")
             except FileNotFoundError:
-                lines = [f"aguardando {args.file} (inicie o secoc/up_secure.sh)..."]
+                lines = [f"aguardando {args.file} (inicie o secoc/scripts/up_secure.sh)..."]
             dash.render(lines)
             time.sleep(args.interval)
     except KeyboardInterrupt:

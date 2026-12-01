@@ -2,3 +2,6 @@
 *.key
 # ambiente criado pelo reproduce.sh quando não há conda env
 .venv/
+# material local, fora do repositório
+report/
+dev/
