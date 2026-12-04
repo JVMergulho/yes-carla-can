@@ -1,12 +1,12 @@
 #!/bin/bash
 # =============================================================================
-# up_secure.sh — sobe o YES, CARLA CAN com o plugin SecOC-lite acoplado.
+# up_secure.sh — bring up YES, CARLA CAN with the SecOC-lite plugin attached.
 #
-# Reproduz os passos do 1_up_environment.sh (sem editá-lo) e muda apenas os --vcan:
+# Reproduces 1_up_environment.sh's steps (without editing it), changing only the --vcan:
 #
-#   vehicle_controls ─► vcan_ecu ─► [tx_adapter] ─► vcan0 ◄─cangw─ vcan1 (atacante)
+#   vehicle_controls ─► vcan_ecu ─► [tx_adapter] ─► vcan0 ◄─cangw─ vcan1 (attacker)
 #   CARLA client     ◄─ vcan_car ◄─ [rx_gateway] ◄─ vcan0
-#                       vcan_car ─► [rx_gateway] ─► vcan0   (telemetria dos sensores)
+#                       vcan_car ─► [rx_gateway] ─► vcan0   (sensor telemetry)
 # =============================================================================
 
 SECOC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -30,28 +30,28 @@ TOLERANCE_MS=100
 
 usage() {
     cat <<EOF
-Uso: $0 [--key PATH] [--dbc PATH] [--map NOME] [--passthrough] [--can-only] [--interfaces-only]
+Usage: $0 [--key PATH] [--dbc PATH] [--map NAME] [--passthrough] [--can-only] [--interfaces-only]
 
-Sobe o ambiente do YES, CARLA CAN com o SecOC-lite (sem modificar o projeto original).
+Bring up the YES, CARLA CAN environment with SecOC-lite (without modifying the original project).
 
-  1. Gera a chave (secoc/keygen.py) se ela não existir
-  2. Sobe o servidor CARLA e a rede AVTP (como o 1_up_environment.sh)
-  3. Cria vcan0, vcan1 + cangw (como o original) e vcan_ecu, vcan_car (plugin)
-  4. Inicia rx_gateway e tx_adapter em background (logs e PIDs em secoc/logs/)
-  5. Inicia CARLA_client_module.py --vcan vcan_car e vehicle_controls_module.py --vcan vcan_ecu
+  1. Generate the key (secoc/keygen.py) if it doesn't exist
+  2. Bring up the CARLA server and the AVTP network (like 1_up_environment.sh)
+  3. Create vcan0, vcan1 + cangw (like the original) and vcan_ecu, vcan_car (plugin)
+  4. Start rx_gateway and tx_adapter in the background (logs and PIDs in secoc/logs/)
+  5. Start CARLA_client_module.py --vcan vcan_car and vehicle_controls_module.py --vcan vcan_ecu
 
-Opções:
-  --key PATH          chave do SecOC (padrão: secoc/secoc.key)
-  --dbc PATH          DBC (padrão: data/carla.dbc)
-  --map NOME          mapa do CARLA (ex.: Town01)
-  --tolerance-ms N    janela de freshness do rx_gateway (padrão: 100)
-  --passthrough       mesma topologia, sem criptografia (baseline para comparar)
-  --can-only          só a parte CAN (interfaces + tx_adapter + rx_gateway), sem CARLA/AVTP.
-                      Útil para o teste manual com cansend/candump (Checkpoint 2)
-  --interfaces-only   só cria as interfaces CAN (para evaluate.py --interface socketcan)
-  -h, --help          mostra esta ajuda
+Options:
+  --key PATH          SecOC key (default: secoc/secoc.key)
+  --dbc PATH          DBC (default: data/carla.dbc)
+  --map NAME          CARLA map (e.g. Town01)
+  --tolerance-ms N    rx_gateway freshness window (default: 100)
+  --passthrough       same topology, no crypto (baseline for comparison)
+  --can-only          CAN only (interfaces + tx_adapter + rx_gateway), no CARLA/AVTP.
+                      Useful for the manual cansend/candump test (Checkpoint 2)
+  --interfaces-only   only create the CAN interfaces (for evaluate.py --interface socketcan)
+  -h, --help          show this help
 
-Variáveis: PYTHON (interpretador), CONDA_ENV_NAME (padrão: n4s_env), CARLA_FOLDER_NAME, KEY_PATH, MAP
+Variables: PYTHON (interpreter), CONDA_ENV_NAME (default: n4s_env), CARLA_FOLDER_NAME, KEY_PATH, MAP
 EOF
 }
 
@@ -65,17 +65,17 @@ while [[ $# -gt 0 ]]; do
         --passthrough) PASSTHROUGH=1; shift ;;
         --can-only) CAN_ONLY=1; shift ;;
         --interfaces-only) INTERFACES_ONLY=1; CAN_ONLY=1; shift ;;
-        *) echo "Argumento desconhecido: $1"; usage; exit 1 ;;
+        *) echo "Unknown argument: $1"; usage; exit 1 ;;
     esac
 done
 
-# O original usa caminhos relativos à raiz do projeto (./carla-0-9-15, data/carla.dbc).
+# The original uses paths relative to the project root (./carla-0-9-15, data/carla.dbc).
 cd "${PROJECT_ROOT}" || exit 1
 export PYTHONPATH="${PROJECT_ROOT}:${PYTHONPATH:-}"
 mkdir -p "${LOG_DIR}"
 
-# Mesmo critério do 1_up_environment.sh para achar o Python do conda env
-# (PYTHON=/caminho/python força um interpretador específico)
+# Same criterion as 1_up_environment.sh to find the conda env's Python
+# (PYTHON=/path/python forces a specific interpreter)
 if [[ -n "${PYTHON:-}" ]]; then
     PYTHON_EXEC="${PYTHON}"
 elif [[ -n "${CONDA_PREFIX}" && "${CONDA_DEFAULT_ENV}" == "${CONDA_ENV_NAME}" ]]; then
@@ -89,33 +89,33 @@ fi
 echo "[secoc] Python: ${PYTHON_EXEC}"
 
 # ---------------------------------------------------------------------------
-# 1. Chave
+# 1. Key
 # ---------------------------------------------------------------------------
 if [[ ${PASSTHROUGH} -eq 0 && ${INTERFACES_ONLY} -eq 0 && ! -f "${KEY_PATH}" ]]; then
-    echo "[secoc] Chave não encontrada; gerando ${KEY_PATH}"
+    echo "[secoc] Key not found; generating ${KEY_PATH}"
     "${PYTHON_EXEC}" "${SECOC_DIR}/keygen.py" --out "${KEY_PATH}" || exit 1
 fi
 
 # ---------------------------------------------------------------------------
-# 2. CARLA + AVTP (igual ao 1_up_environment.sh)
+# 2. CARLA + AVTP (same as 1_up_environment.sh)
 # ---------------------------------------------------------------------------
 if [[ ${CAN_ONLY} -eq 0 ]]; then
     if [[ -n "${VK_ICD_FILENAMES}" ]]; then
-        echo "VK_ICD_FILENAMES já definido ('${VK_ICD_FILENAMES}')."
+        echo "VK_ICD_FILENAMES already set ('${VK_ICD_FILENAMES}')."
     else
         NVIDIA_ICD=$(find /usr/share/vulkan/icd.d /etc/vulkan/icd.d 2>/dev/null -name "nvidia_icd*.json" | head -1)
         if [[ -n "${NVIDIA_ICD}" ]]; then
-            echo "NVIDIA Vulkan ICD detectado (${NVIDIA_ICD})."
+            echo "NVIDIA Vulkan ICD detected (${NVIDIA_ICD})."
             export VK_ICD_FILENAMES="${NVIDIA_ICD}"
         fi
     fi
 
-    echo "[secoc] Iniciando o servidor CARLA..."
+    echo "[secoc] Starting the CARLA server..."
     ./${CARLA_FOLDER_NAME}/CarlaUE4.sh -RenderOffScreen -quality-level=Low -nosound 2>/dev/null &
 
-    # A câmera do CARLA client (sensors/camera.py) faz sys.exit(1) se veth-s não existir:
-    # a rede AVTP é obrigatória para o client subir.
-    echo "[secoc] Configurando a rede AVTP..."
+    # The CARLA client's camera (sensors/camera.py) does sys.exit(1) if veth-s doesn't exist:
+    # the AVTP network is required for the client to come up.
+    echo "[secoc] Configuring the AVTP network..."
     sudo bash "${AVTP_DIR}/setup.sh" --capture
     sudo ip netns exec sender ip link set veth-s netns 1
     sleep 1
@@ -123,9 +123,9 @@ if [[ ${CAN_ONLY} -eq 0 ]]; then
 fi
 
 # ---------------------------------------------------------------------------
-# 3. Interfaces CAN
+# 3. CAN interfaces
 # ---------------------------------------------------------------------------
-echo "[secoc] Criando ${BUS_IF}, ${ATTACKER_IF} (+cangw), ${ECU_IF} e ${CAR_IF}..."
+echo "[secoc] Creating ${BUS_IF}, ${ATTACKER_IF} (+cangw), ${ECU_IF} and ${CAR_IF}..."
 sudo modprobe vcan
 sudo modprobe can-gw
 for IF in "${BUS_IF}" "${ATTACKER_IF}" "${ECU_IF}" "${CAR_IF}"; do
@@ -136,18 +136,18 @@ sudo cangw -A -s "${ATTACKER_IF}" -d "${BUS_IF}" -e 2>/dev/null || true
 sudo cangw -A -s "${BUS_IF}" -d "${ATTACKER_IF}" -e 2>/dev/null || true
 
 if [[ ${INTERFACES_ONLY} -eq 1 ]]; then
-    echo "[secoc] Interfaces prontas. Rode: python secoc/evaluate.py --interface socketcan"
+    echo "[secoc] Interfaces ready. Run: python secoc/evaluate.py --interface socketcan"
     exit 0
 fi
 
 # ---------------------------------------------------------------------------
-# 4. Plugin em background (CAN_RAW não exige root: roda como usuário)
+# 4. Plugin in the background (CAN_RAW doesn't require root: runs as the user)
 # ---------------------------------------------------------------------------
 PLUGIN_ARGS=(--dbc "${DBC_PATH}" --key "${KEY_PATH}" --interface socketcan)
 MODE_LABEL="SecOC"
 if [[ ${PASSTHROUGH} -eq 1 ]]; then
     PLUGIN_ARGS+=(--passthrough)
-    MODE_LABEL="PASSTHROUGH (sem defesa)"
+    MODE_LABEL="PASSTHROUGH (no defense)"
 fi
 
 start_bg() {  # nome, comando...
@@ -155,15 +155,15 @@ start_bg() {  # nome, comando...
     local old_pid
     old_pid=$(cat "${LOG_DIR}/${name}.pid" 2>/dev/null)
     if [[ -n "${old_pid}" ]] && kill -0 "${old_pid}" 2>/dev/null; then
-        echo "[secoc] ${name} já está rodando (PID ${old_pid}); parando antes de reiniciar."
+        echo "[secoc] ${name} already running (PID ${old_pid}); stopping before restart."
         kill "${old_pid}" 2>/dev/null; sleep 0.5
     fi
     nohup "$@" > "${LOG_DIR}/${name}.log" 2>&1 &
     echo $! > "${LOG_DIR}/${name}.pid"
-    echo "[secoc] ${name} iniciado (PID $!, log em secoc/logs/${name}.log)"
+    echo "[secoc] ${name} started (PID $!, log in secoc/logs/${name}.log)"
 }
 
-# O gateway sobe primeiro, para não perder nenhum frame do emissor.
+# The gateway comes up first, so no sender frame is missed.
 start_bg rx_gateway "${PYTHON_EXEC}" -u "${SECOC_DIR}/rx_gateway.py" "${PLUGIN_ARGS[@]}" \
     --bus "${BUS_IF}" --car "${CAR_IF}" --tolerance-ms "${TOLERANCE_MS}" \
     --no-dashboard --panel-file "${LOG_DIR}/rx_gateway.panel"
@@ -172,17 +172,17 @@ start_bg tx_adapter "${PYTHON_EXEC}" -u "${SECOC_DIR}/tx_adapter.py" "${PLUGIN_A
 sleep 1
 for name in rx_gateway tx_adapter; do
     if ! kill -0 "$(cat "${LOG_DIR}/${name}.pid")" 2>/dev/null; then
-        echo "[secoc] ERRO: ${name} terminou. Veja secoc/logs/${name}.log:"
+        echo "[secoc] ERROR: ${name} exited. See secoc/logs/${name}.log:"
         tail -n 20 "${LOG_DIR}/${name}.log"
         exit 1
     fi
 done
 
 # ---------------------------------------------------------------------------
-# 5. Módulos do YES, CARLA CAN (mesmo padrão de sudo do original; só muda --vcan)
+# 5. YES, CARLA CAN modules (same sudo pattern as the original; only --vcan changes)
 # ---------------------------------------------------------------------------
 if [[ ${CAN_ONLY} -eq 0 ]]; then
-    echo "[secoc] Aguardando o CARLA iniciar..."
+    echo "[secoc] Waiting for CARLA to start..."
     sleep 5
 
     CLIENT_ARGS=(--vcan "${CAR_IF}")
@@ -192,52 +192,52 @@ if [[ ${CAN_ONLY} -eq 0 ]]; then
 
     echo ""
     echo "======================================================================"
-    echo " INFRAESTRUTURA DE REDE E CARLA PRONTOS!"
-    echo " Agora, abra OUTRO terminal e inicie o RECEIVER AVTP:"
+    echo " NETWORK INFRASTRUCTURE AND CARLA READY!"
+    echo " Now open ANOTHER terminal and start the AVTP RECEIVER:"
     echo ""
     echo "   xhost +local:sudo"
     echo "   sudo -E DISPLAY=\$DISPLAY PYTHONPATH=. ip netns exec receiver \"\$CONDA_PREFIX/bin/python\" avtp_network/receiver.py -i veth-r -o ."
     echo ""
     echo "======================================================================"
-    read -r -p "Pressione [ENTER] AQUI após iniciar o receiver para subir os clientes do CARLA..."
+    read -r -p "Press [ENTER] HERE after starting the receiver to bring up the CARLA clients..."
 
-    echo "[secoc] Iniciando o CARLA client em ${CAR_IF}..."
+    echo "[secoc] Starting the CARLA client on ${CAR_IF}..."
     sudo -E "${PYTHON_EXEC}" "${PROJECT_ROOT}/CARLA_client_module.py" "${CLIENT_ARGS[@]}" &
 
-    echo "[secoc] Iniciando o vehicle controls em ${ECU_IF}..."
+    echo "[secoc] Starting vehicle controls on ${ECU_IF}..."
     sudo "${PYTHON_EXEC}" "${PROJECT_ROOT}/vehicle_controls_module.py" --dbc "${DBC_PATH}" --vcan "${ECU_IF}" &
     sleep 2
 fi
 
 # ---------------------------------------------------------------------------
-# 6. Resumo
+# 6. Summary
 # ---------------------------------------------------------------------------
 cat <<EOF
 
 ======================================================================
- SecOC-lite no ar — modo: ${MODE_LABEL}
+ SecOC-lite up — mode: ${MODE_LABEL}
 ======================================================================
- Terminais sugeridos para a demo:
+ Suggested terminals for the demo:
 
-   1) Painel do gateway:
+   1) Gateway panel:
         python3 secoc/panel.py
 
-   2) Barramento compartilhado (frames de 8 bytes nos IDs protegidos):
+   2) Shared bus (8-byte frames on the protected IDs):
         candump -td ${BUS_IF}
 
-   3) Atacante (o mesmo módulo de ataques do projeto, em vcan1):
+   3) Attacker (the project's own attack module, on vcan1):
         python3 cyberattacks_module.py --feature hand_brake --period 0.001
 
-   4) Replay de frames legítimos (capture enquanto puxa o freio de mão com SPACE):
-        candump -f /tmp/replay.log ${BUS_IF},604:7FF        # Ctrl+C depois de alguns segundos
+   4) Replay of legit frames (capture while holding the hand brake with SPACE):
+        candump -f /tmp/replay.log ${BUS_IF},604:7FF        # Ctrl+C after a few seconds
         canplayer -I /tmp/replay.log -l i -t -g 1 ${ATTACKER_IF}=${BUS_IF}
 
- Teste rápido sem CARLA (Checkpoint 2):
+ Quick test without CARLA (Checkpoint 2):
         candump ${CAR_IF} &
-        cansend ${ECU_IF} 604#00      # chega em ${CAR_IF} como 604#00
-        cansend ${ATTACKER_IF} 604#01     # NÃO chega em ${CAR_IF}
+        cansend ${ECU_IF} 604#00      # reaches ${CAR_IF} as 604#00
+        cansend ${ATTACKER_IF} 604#01     # does NOT reach ${CAR_IF}
 
- Para comparar sem defesa:  secoc/scripts/down_secure.sh && secoc/scripts/up_secure.sh --passthrough
- Para encerrar:             secoc/scripts/down_secure.sh
+ To compare without defense:  secoc/scripts/down_secure.sh && secoc/scripts/up_secure.sh --passthrough
+ To stop:                   secoc/scripts/down_secure.sh
 ======================================================================
 EOF

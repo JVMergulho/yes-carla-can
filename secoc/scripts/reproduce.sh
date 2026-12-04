@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
 # =============================================================================
-# reproduce.sh — reproduz os resultados do SecOC-lite com um comando só.
-# Sem sudo e sem CARLA: roda na VM (Ubuntu/Debian) e no Mac.
+# reproduce.sh — reproduce the SecOC-lite results in a single command.
+# No sudo, no CARLA: runs on the VM (Ubuntu/Debian) and on the Mac.
 #
-#   1. Escolhe o Python (conda env n4s_env, se existir) e instala as dependências
-#   2. Gera uma chave temporária
-#   3. Roda os testes: python -m pytest tests secoc/tests
-#   4. Roda a avaliação: python secoc/evaluate.py --interface virtual
-#   5. Imprime os comandos da demo completa com CARLA
+#   1. Pick the Python (conda env n4s_env, if present) and install the dependencies
+#   2. Generate a temporary key
+#   3. Run the tests: python -m pytest tests secoc/tests
+#   4. Run the evaluation: python secoc/evaluate.py --interface virtual
+#   5. Print the commands for the full CARLA demo
 #
-# Uso: secoc/scripts/reproduce.sh [--quick] [--duration S] [--seed N] [--no-install]
-#   --quick       3 s por cenário em vez de 10 (para conferir rápido)
-#   PYTHON=...    força um interpretador específico
+# Usage: secoc/scripts/reproduce.sh [--quick] [--duration S] [--seed N] [--no-install]
+#   --quick       3 s per scenario instead of 10 (for a quick check)
+#   PYTHON=...    force a specific interpreter
 # =============================================================================
 set -euo pipefail
 
@@ -29,7 +29,7 @@ while [[ $# -gt 0 ]]; do
         --seed) SEED="$2"; shift 2 ;;
         --no-install) INSTALL=0; shift ;;
         -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
-        *) echo "Argumento desconhecido: $1"; exit 1 ;;
+        *) echo "Unknown argument: $1"; exit 1 ;;
     esac
 done
 
@@ -38,7 +38,7 @@ step() { printf '\n\033[1;36m==> %s\033[0m\n' "$*"; }
 
 
 # ---------------------------------------------------------------------------
-step "1/5 Python e dependências"
+step "1/5 Python and dependencies"
 # ---------------------------------------------------------------------------
 PY="${PYTHON:-}"
 if [[ -z "${PY}" ]]; then
@@ -52,19 +52,19 @@ if [[ -z "${PY}" ]]; then
     fi
 fi
 if [[ -z "${PY}" ]]; then
-    # Sem o conda env: usa um venv próprio do plugin (não mexe no Python do sistema).
+    # Without the conda env: use the plugin's own venv (doesn't touch the system Python).
     VENV="${SECOC_DIR}/.venv"
     if [[ ! -x "${VENV}/bin/python" ]]; then
         BASE_PY=$(command -v python3 || command -v python || true)
-        [[ -n "${BASE_PY}" ]] || { echo "Python 3 não encontrado."; exit 1; }
-        echo "conda env '${CONDA_ENV_NAME}' não encontrado; criando venv em secoc/.venv com ${BASE_PY}"
+        [[ -n "${BASE_PY}" ]] || { echo "Python 3 not found."; exit 1; }
+        echo "conda env '${CONDA_ENV_NAME}' not found; creating venv in secoc/.venv with ${BASE_PY}"
         "${BASE_PY}" -m venv "${VENV}"
     fi
     PY="${VENV}/bin/python"
 fi
 echo "Python: ${PY} ($("${PY}" -c 'import platform; print(platform.python_version())'))"
 "${PY}" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)' \
-    || { echo "É preciso Python >= 3.8"; exit 1; }
+    || { echo "Python >= 3.8 is required"; exit 1; }
 
 if [[ ${INSTALL} -eq 1 ]]; then
     MISSING=()
@@ -74,7 +74,7 @@ if [[ ${INSTALL} -eq 1 ]]; then
     "${PY}" -c 'import matplotlib' 2>/dev/null || MISSING+=("matplotlib")
     "${PY}" -c 'import wrapt' 2>/dev/null || MISSING+=("wrapt")
     if [[ ${#MISSING[@]} -gt 0 ]]; then
-        echo "Instalando: ${MISSING[*]}"
+        echo "Installing: ${MISSING[*]}"
         "${PY}" -m pip install --quiet "${MISSING[@]}"
     fi
     "${PY}" -m pip install --quiet -r "${SECOC_DIR}/requirements.txt"
@@ -85,7 +85,7 @@ print(f"python-can {can.__version__} | cantools {cantools.__version__} | cryptog
 EOF
 
 # ---------------------------------------------------------------------------
-step "2/5 Chave temporária"
+step "2/5 Temporary key"
 # ---------------------------------------------------------------------------
 TMP_DIR=$(mktemp -d)
 trap 'rm -rf "${TMP_DIR}"' EXIT
@@ -93,40 +93,40 @@ KEY="${TMP_DIR}/secoc.key"
 "${PY}" "${SECOC_DIR}/keygen.py" --out "${KEY}"
 
 # ---------------------------------------------------------------------------
-step "3/5 Testes (62 originais + plugin)"
+step "3/5 Tests (62 original + plugin)"
 # ---------------------------------------------------------------------------
 "${PY}" -m pytest tests secoc/tests -q -p no:cacheprovider
 
 # ---------------------------------------------------------------------------
-step "4/5 Avaliação sem CARLA (interface virtual, ${DURATION} s por cenário)"
+step "4/5 Evaluation without CARLA (virtual interface, ${DURATION} s per scenario)"
 # ---------------------------------------------------------------------------
 "${PY}" "${SECOC_DIR}/evaluate.py" --interface virtual --key "${KEY}" \
     --duration "${DURATION}" --seed "${SEED}" --out "${SECOC_DIR}/results"
 
 # ---------------------------------------------------------------------------
-step "5/5 Demo completa com CARLA (na VM Linux, com can-utils)"
+step "5/5 Full CARLA demo (on the Linux VM, with can-utils)"
 # ---------------------------------------------------------------------------
 cat <<'EOF'
-  # Terminal 1: ambiente com SecOC (pede sudo; espera o receiver AVTP como o original)
+  # Terminal 1: SecOC environment (asks for sudo; waits for the AVTP receiver like the original)
   secoc/scripts/up_secure.sh --map Town01
 
-  # Terminal 2: painel do gateway            # Terminal 3: barramento compartilhado
+  # Terminal 2: gateway panel                # Terminal 3: shared bus
   python3 secoc/panel.py                      candump -td vcan0
 
-  # Terminal 4: ataque do Experimento #1 -> o carro CONTINUA andando, o painel acusa
+  # Terminal 4: Experiment #1 attack -> the car KEEPS driving, the panel flags it
   python3 cyberattacks_module.py --feature hand_brake --period 0.001
 
-  # Replay: capture frames legítimos de 0x604 enquanto segura SPACE no vehicle controls ...
-  candump -f /tmp/replay.log vcan0,604:7FF    # Ctrl+C depois de alguns segundos
-  # ... e reinjete pelo atacante (vcan1): rejeitado (auth_failed) pelo gateway
-  canplayer -I /tmp/replay.log -l i -t -g 1 vcan1=vcan0  # <envio>=<log>, em rajada
+  # Replay: capture legit 0x604 frames while holding SPACE in vehicle controls ...
+  candump -f /tmp/replay.log vcan0,604:7FF    # Ctrl+C after a few seconds
+  # ... and reinject via the attacker (vcan1): rejected (auth_failed) by the gateway
+  canplayer -I /tmp/replay.log -l i -t -g 1 vcan1=vcan0  # <write-if>=<log-if>, burst
 
-  # Baseline sem defesa (mesma topologia): o freio de mão trava, como no Experimento #1
+  # No-defense baseline (same topology): the hand brake locks, as in Experiment #1
   secoc/scripts/down_secure.sh && secoc/scripts/up_secure.sh --passthrough --map Town01
   python3 cyberattacks_module.py --feature hand_brake --period 0.001
 
-  # Encerrar
+  # Stop
   secoc/scripts/down_secure.sh
 EOF
 echo
-echo "Resultados: secoc/results/results.csv, results.json e hand_brake.png"
+echo "Results: secoc/results/results.csv, results.json and hand_brake.png"

@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""Avaliação do SecOC-lite sem CARLA.
+"""SecOC-lite evaluation without CARLA.
 
-Reproduz a topologia do plugin com a interface ``virtual`` do python-can (canais
-``ecu``, ``bus``, ``car``) ou, com ``--interface socketcan``, nas interfaces reais
-(``vcan_ecu``, ``vcan0``, ``vcan_car``; atacante em ``vcan1`` via cangw). Usa as
-mesmas classes ``TxAdapter``/``RxGateway`` dos processos reais.
+Reproduces the plugin topology with python-can's ``virtual`` interface (channels
+``ecu``, ``bus``, ``car``) or, with ``--interface socketcan``, on the real interfaces
+(``vcan_ecu``, ``vcan0``, ``vcan_car``; attacker on ``vcan1`` via cangw). Uses the
+same ``TxAdapter``/``RxGateway`` classes as the real processes.
 
-    ecu: emissor legítimo ─► [TxAdapter] ─► bus ◄─ atacante
-                                            │
-    car: receptor ◄──────── [RxGateway] ◄───┘
+    ecu: legit sender ─► [TxAdapter] ─► bus ◄─ attacker
+                                        │
+    car: receiver ◄──────── [RxGateway] ◄┘
 
-Cada cenário roda com ``--passthrough`` (sem defesa, mesma topologia) e com SecOC.
+Each scenario runs with ``--passthrough`` (no defense, same topology) and with SecOC.
 
     python secoc/evaluate.py --interface virtual --duration 10 --seed 1
 """
@@ -451,9 +451,9 @@ def fmt(v, suffix=""):
 
 def print_tables(rows, costs, stream=sys.stdout):
     w = stream.write
-    w("\n=== SecOC-lite: ataques × modo ===\n")
-    hdr = (f"{'cenário':<12}{'modo':<13}{'frames atk':>11}{'atk aceitos':>13}"
-           f"{'legít. rejeit.':>16}{'HB=1 (tempo)':>14}  rejeições (mal/auth/replay)\n")
+    w("\n=== SecOC-lite: attacks × mode ===\n")
+    hdr = (f"{'scenario':<12}{'mode':<13}{'atk frames':>11}{'atk accepted':>13}"
+           f"{'legit rejected':>16}{'HB=1 (time)':>14}  rejections (mal/auth/replay)\n")
     w(hdr)
     w("-" * (len(hdr) + 4) + "\n")
     for r in rows:
@@ -464,8 +464,8 @@ def print_tables(rows, costs, stream=sys.stdout):
           f"{fmt(r['hand_brake_on_pct'], '%'):>14}  "
           f"{r['rejected_malformed']}/{r['rejected_auth_failed']}/{r['rejected_replay']}\n")
 
-    w("\n=== Sem ataque: latência ecu→car e carga do bus ===\n")
-    w(f"{'modo':<13}{'mediana':>10}{'p99':>10}{'amostras':>10}{'frames/s':>10}{'bytes/s':>10}{'ocup. 500k':>12}\n")
+    w("\n=== No attack: ecu→car latency and bus load ===\n")
+    w(f"{'mode':<13}{'median':>10}{'p99':>10}{'samples':>10}{'frames/s':>10}{'bytes/s':>10}{'load 500k':>12}\n")
     for r in rows:
         if r["scenario"] != "none":
             continue
@@ -473,13 +473,13 @@ def print_tables(rows, costs, stream=sys.stdout):
           f"{fmt(r['latency_samples']):>10}{r['bus_legit_frames_per_s']:>10}{r['bus_legit_bytes_per_s']:>10}"
           f"{fmt(r['bus_legit_load_pct_500k'], '%'):>12}\n")
 
-    w(f"\n=== Custo (Python, {platform.machine()}) ===\n")
+    w(f"\n=== Cost (Python, {platform.machine()}) ===\n")
     w(f"protect: {costs['protect_us']} µs   verify: {costs['verify_us']} µs   "
-      f"(Tindell cita ~{costs['reference_mcu_us_tindell']} µs numa MCU)\n")
+      f"(Tindell cites ~{costs['reference_mcu_us_tindell']} µs on an MCU)\n")
 
 
 def check_expectations(rows):
-    """Checkpoint 4: com SecOC, 0% do atacante aceito e < 0,1% de legítimos rejeitados."""
+    """Checkpoint 4: with SecOC, 0% attacker accepted and < 0.1% legit rejected."""
     problems = []
     for r in rows:
         if r["mode"] != "secoc":
@@ -514,7 +514,7 @@ def plot_hand_brake(out_dir, timelines, duration):
         matplotlib.use("Agg")
         import matplotlib.pyplot as plt
     except ImportError:
-        print("[evaluate] matplotlib não encontrado: gráfico ignorado")
+        print("[evaluate] matplotlib not found: plot skipped")
         return None
     scenarios = [s for s in ("spoofing", "replay", "forgery") if (s, "secoc") in timelines]
     if not scenarios:
@@ -551,19 +551,19 @@ def plot_hand_brake(out_dir, timelines, duration):
 # ---------------------------------------------------------------------------
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description="Avaliação do SecOC-lite sem CARLA")
+    parser = argparse.ArgumentParser(description="SecOC-lite evaluation without CARLA")
     parser.add_argument("--interface", default="virtual", choices=("virtual", "socketcan"),
-                        help="virtual (padrão, roda no Mac) ou socketcan (vcan_ecu/vcan0/vcan_car/vcan1)")
-    parser.add_argument("--duration", type=float, default=10.0, help="segundos por cenário (padrão: 10)")
-    parser.add_argument("--seed", type=int, default=1, help="semente do atacante (padrão: 1)")
-    parser.add_argument("--out", default=str(SECOC_DIR / "results"), help="pasta de saída")
+                        help="virtual (default, runs on Mac) or socketcan (vcan_ecu/vcan0/vcan_car/vcan1)")
+    parser.add_argument("--duration", type=float, default=10.0, help="seconds per scenario (default: 10)")
+    parser.add_argument("--seed", type=int, default=1, help="attacker seed (default: 1)")
+    parser.add_argument("--out", default=str(SECOC_DIR / "results"), help="output folder")
     parser.add_argument("--dbc", default=str(DEFAULT_DBC_PATH))
-    parser.add_argument("--key", default=None, help="arquivo de chave (padrão: chave aleatória em memória)")
+    parser.add_argument("--key", default=None, help="key file (default: random in-memory key)")
     parser.add_argument("--tolerance-ms", type=int, default=100)
     parser.add_argument("--scenarios", default=",".join(SCENARIOS),
-                        help=f"lista separada por vírgula (padrão: {','.join(SCENARIOS)})")
+                        help=f"comma-separated list (default: {','.join(SCENARIOS)})")
     parser.add_argument("--modes", default=",".join(MODES), help="passthrough,secoc")
-    parser.add_argument("--no-plot", action="store_true", help="não gera o gráfico")
+    parser.add_argument("--no-plot", action="store_true", help="don't generate the plot")
     args = parser.parse_args(argv)
 
     scenarios = [s for s in args.scenarios.split(",") if s]
@@ -577,12 +577,12 @@ def main(argv=None) -> int:
     key = load_key(args.key) if args.key else os.urandom(KEY_LEN)
 
     if args.interface == "socketcan":
-        print("[evaluate] socketcan: requer vcan_ecu, vcan0, vcan_car e vcan1 (+cangw) criados e o "
-              "tx_adapter/rx_gateway do up_secure.sh PARADOS. A origem dos frames é separada por contagem.")
+        print("[evaluate] socketcan: requires vcan_ecu, vcan0, vcan_car and vcan1 (+cangw) created and the "
+              "up_secure.sh tx_adapter/rx_gateway STOPPED. Frame origin is told apart by count.")
 
     rows, timelines = [], {}
     total = len(scenarios) * len(modes)
-    print(f"[evaluate] {total} execuções × {args.duration:g} s (interface {args.interface}, seed {args.seed})")
+    print(f"[evaluate] {total} runs × {args.duration:g} s (interface {args.interface}, seed {args.seed})")
     run_id = 0
     for scenario in scenarios:
         for mode in modes:
@@ -592,8 +592,8 @@ def main(argv=None) -> int:
             row, tl = run_once(scenario, mode, args, db, protected, key, run_id, rng)
             rows.append(row)
             timelines[(scenario, mode)] = tl
-            print(f" atk aceitos {fmt(row['attacker_accepted_pct'], '%'):>9}  "
-                  f"legít. rejeit. {fmt(row['legit_rejected_pct'], '%'):>8}  "
+            print(f" atk accepted {fmt(row['attacker_accepted_pct'], '%'):>9}  "
+                  f"legit rejected {fmt(row['legit_rejected_pct'], '%'):>8}  "
                   f"HB=1 {row['hand_brake_on_pct']}%", flush=True)
 
     costs = measure_costs(key, protected)
@@ -606,15 +606,15 @@ def main(argv=None) -> int:
     }
     print_tables(rows, costs)
     written = write_outputs(args.out, rows, costs, meta, timelines, not args.no_plot)
-    print(f"\n[evaluate] resultados em {args.out}: {', '.join(written)}")
+    print(f"\n[evaluate] results in {args.out}: {', '.join(written)}")
 
     problems = check_expectations(rows)
     if problems:
-        print("[evaluate] ATENÇÃO, expectativa do Checkpoint 4 não atendida:")
+        print("[evaluate] WARNING, Checkpoint 4 expectation not met:")
         for p in problems:
             print(f"  - {p}")
         return 1
-    print("[evaluate] OK: com SecOC, 0% dos frames do atacante aceitos e < 0,1% de legítimos rejeitados.")
+    print("[evaluate] OK: with SecOC, 0% of attacker frames accepted and < 0.1% of legit frames rejected.")
     return 0
 
 

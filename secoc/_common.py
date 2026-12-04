@@ -20,10 +20,10 @@ def open_bus(interface: str, channel: str, thread_safe: bool = False):
 
 def add_common_args(parser) -> None:
     parser.add_argument("--key", default=str(DEFAULT_KEY_PATH),
-                        help=f"arquivo da chave (padrão: {os.path.relpath(DEFAULT_KEY_PATH)})")
+                        help=f"key file (default: {os.path.relpath(DEFAULT_KEY_PATH)})")
     parser.add_argument("--dbc", default=str(DEFAULT_DBC_PATH),
-                        help=f"DBC (padrão: {os.path.relpath(DEFAULT_DBC_PATH)})")
+                        help=f"DBC (default: {os.path.relpath(DEFAULT_DBC_PATH)})")
     parser.add_argument("--interface", default="socketcan", choices=("socketcan", "virtual"),
-                        help="interface python-can (padrão: socketcan)")
+                        help="python-can interface (default: socketcan)")
     parser.add_argument("--passthrough", action="store_true",
-                        help="desliga a criptografia mas mantém a topologia (baseline sem defesa)")
+                        help="turn off the crypto but keep the topology (baseline, no defense)")

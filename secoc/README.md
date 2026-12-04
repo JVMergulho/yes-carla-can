@@ -1,93 +1,120 @@
-# SecOC-lite: defesa contra CAN Injection para o YES, CARLA CAN
+# SecOC-lite: defense against CAN Injection for YES, CARLA CAN
 
-No ataque **CAN Injection** (Tindell, 2023; CVE-2023-29389), o atacante injeta frames forjados
-no barramento, e as ECUs os aceitam porque as mensagens internas não são autenticadas. O
-YES, CARLA CAN reproduz isso: o `cyberattacks_module.py` forja o `hand_brake` (0x604) e trava
-o carro no CARLA.
+In a **CAN Injection** attack (Tindell, 2023; CVE-2023-29389) the attacker injects forged
+frames onto the bus and the ECUs accept them because the internal messages are not
+authenticated. YES, CARLA CAN reproduces this: `cyberattacks_module.py` forges the
+`hand_brake` (0x604) and locks the car in CARLA.
 
-Este plugin autentica as mensagens de atuação no estilo **AUTOSAR SecOC**: cada frame leva um
-*freshness value* e um AES-CMAC de 24 bits. Frames sem MAC válido, forjados ou repetidos não
-chegam ao carro. Nenhum arquivo do projeto original é alterado: tudo fica em `secoc/` e se
-encaixa pelo `--vcan` que os módulos já aceitam.
+This plugin authenticates the actuation messages **AUTOSAR-SecOC style**: every frame carries
+a *freshness value* and a 24-bit AES-CMAC. Frames without a valid MAC, forged or replayed,
+never reach the car. No original project file is changed: everything lives in `secoc/` and
+plugs in through the `--vcan` that the modules already accept.
 
 ```
- vehicle_controls ─► vcan_ecu ─► [tx_adapter: assina] ─► vcan0 ◄── atacante (vcan1 + cangw)
- CARLA client     ◄─ vcan_car ◄─ [rx_gateway: verifica] ◄─ vcan0
+ vehicle_controls ─► vcan_ecu ─► [tx_adapter: sign]   ─► vcan0 ◄── attacker (vcan1 + cangw)
+ CARLA client     ◄─ vcan_car ◄─ [rx_gateway: verify] ◄─ vcan0
 ```
 
-## Como rodar
+## How to run
 
-### 1. Testes e avaliação (sem sudo e sem CARLA; Linux ou Mac)
+### 1. Tests and evaluation (no sudo, no CARLA; Linux or Mac)
 
 ```bash
-secoc/scripts/reproduce.sh            # instala dependências, roda os testes e a avaliação (~3 min)
-secoc/scripts/reproduce.sh --quick    # versão rápida (3 s por cenário)
+secoc/scripts/reproduce.sh            # installs deps, runs the tests and the evaluation (~3 min)
+secoc/scripts/reproduce.sh --quick    # quick version (3 s per scenario)
 ```
 
-O script imprime uma tabela com cada ataque (spoofing, fuzzy, forgery, replay) com e sem
-defesa, e grava `secoc/results/` (`results.csv`, `results.json`, `hand_brake.png`).
+The script prints a table for each attack (spoofing, fuzzy, forgery, replay) with and without
+defense, and writes `secoc/results/` (`results.csv`, `results.json`, `hand_brake.png`).
 
-### 2. Demo com o CARLA (VM Linux)
+### 2. Step-by-step demo (one terminal per piece)
+
+`demo.sh` brings up the plugin and the "driver" (the real capture replayed in a loop on
+`vcan_ecu`) in the background and prints what to run in the other terminals. **By default it
+uses CARLA** (headless, no window — needs a GPU and CARLA installed via
+`0_install_dependencies.sh`); **`--no-carla`** keeps only the bus, with the CAN log in a loop.
+
+**Terminal 1 — start the demo:**
+```bash
+secoc/scripts/demo.sh              # CARLA headless (default)
+# or, without CARLA (bus only):
+secoc/scripts/demo.sh --no-carla
+```
+
+**Terminal 2 — gateway panel (verdicts and alerts):**
+```bash
+python3 secoc/panel.py
+```
+
+**Terminal 3 — what reaches the car:**
+```bash
+candump -td vcan_car
+```
+
+**Terminal 4 — vehicle speed (CARLA mode only; proves the physics without a camera):**
+```bash
+python3 secoc/scripts/vehicle_speed.py
+```
+
+**Terminal 5 — the attack (fire it to compare before/after):**
+```bash
+python3 cyberattacks_module.py --feature hand_brake --period 0.001
+```
+
+With **SecOC** the forged hand brake is rejected: the panel counts the dropped frames, nothing
+new reaches `vcan_car` and the car **keeps driving**. To see the attack succeed, bring up the
+**no-defense** baseline (same topology, no crypto) — the hand brake engages and the speed drops
+to zero:
+```bash
+secoc/scripts/demo.sh --stop && secoc/scripts/demo.sh --passthrough
+```
+
+Stop: `secoc/scripts/demo.sh --stop`.
+
+Want to drive yourself, with the CARLA window and the keyboard (original flow)? Use
+`secoc/scripts/demo.sh --gui` (needs a display/VNC).
+
+### 3. Quicker alternative: everything in one tmux session
+
+Same demo as section 2, but in a single command with all the panels already open:
 
 ```bash
-secoc/scripts/up_secure.sh --map Town01      # sobe CARLA, AVTP, vcans e o plugin (pede sudo)
-python3 secoc/panel.py               # terminal 2: painel do gateway
-candump -td vcan0                    # terminal 3: barramento
-python3 cyberattacks_module.py --feature hand_brake --period 0.001   # terminal 4: ataque
+secoc/scripts/tmux_demo.sh              # SecOC + CARLA headless
+secoc/scripts/tmux_demo.sh --no-carla   # bus only, no CARLA
+secoc/scripts/tmux_demo.sh --passthrough   # no-defense baseline
+secoc/scripts/tmux_demo.sh --stop          # tear everything down
 ```
 
-Com o SecOC, o carro **continua andando** e o painel mostra os frames rejeitados.
+The `demo` window follows a frame's path: **vcan_ecu** before signing (pane 0), **vcan0** on the
+bus already signed and with the attack (pane 1), **vcan_car** with what the car receives (pane 2)
+and the **gateway panel** (pane 3); pane 4 fires the attack on ENTER. There is also an `ids`
+window (the `id_time` detector), a `vel` window with the vehicle speed (CARLA mode only) and a
+free `shell` window (e.g. for `replay_fast.sh`).
 
-Para comparar **sem defesa**, suba com `--passthrough` (mesma topologia, sem criptografia). Com
-o mesmo ataque, o freio de mão trava:
+### 4. Replay (demonstrates the freshness defense)
 
 ```bash
-secoc/scripts/down_secure.sh && secoc/scripts/up_secure.sh --passthrough --map Town01
+candump -f /tmp/replay.log vcan0,604:7FF               # capture while holding SPACE; Ctrl+C
+canplayer -I /tmp/replay.log -l i -t -g 1 vcan1=vcan0  # late replay: lands in auth_failed
+secoc/scripts/replay_fast.sh                           # fast replay: lands in replay (repeated FV)
 ```
 
-Replay de frames legítimos (o gateway os rejeita):
+`canplayer` reinjects seconds later (FV outside the window → `auth_failed`); `replay_fast.sh`
+captures and reinjects within milliseconds, inside the window, triggering the freshness defense
+(`replay`).
 
-```bash
-candump -f /tmp/replay.log vcan0,604:7FF               # capture segurando SPACE; Ctrl+C
-canplayer -I /tmp/replay.log -l i -t -g 1 vcan1=vcan0  # replay tardio: cai em auth_failed
-secoc/scripts/replay_fast.sh                           # replay rápido: cai em replay (FV repetido)
-```
-
-O `canplayer` reinjeta segundos depois (FV fora da janela → `auth_failed`); o `replay_fast.sh`
-captura e reinjeta em milissegundos, dentro da janela, acionando a defesa de freshness (`replay`).
-
-Para encerrar: `secoc/scripts/down_secure.sh`
-
-### 3. Só a parte CAN, sem o CARLA (VM Linux)
+### 5. Quick test without CARLA (Checkpoint 2)
 
 ```bash
 secoc/scripts/up_secure.sh --can-only
 candump vcan_car &
-cansend vcan_ecu 604#00     # legítimo: chega em vcan_car
-cansend vcan1 604#01        # atacante: não chega
+cansend vcan_ecu 604#00     # legit: reaches vcan_car
+cansend vcan1 604#01        # attacker: does not reach it
 secoc/scripts/down_secure.sh --can-only
 ```
 
-### 4. Demo rápida em tmux (sem CARLA)
+## Requirements
 
-Alternativa mais rápida à seção 3: um único comando sobe as interfaces e o plugin e abre
-uma sessão tmux com todos os painéis já rodando. Útil para mostrar o efeito da defesa sem
-precisar do CARLA nem abrir vários terminais à mão.
-
-```bash
-secoc/scripts/tmux_demo.sh                 # com SecOC
-secoc/scripts/tmux_demo.sh --passthrough   # baseline sem defesa
-secoc/scripts/tmux_demo.sh --stop          # encerra a sessão e remove as interfaces
-```
-
-A janela `demo` segue o caminho de um frame: **vcan_ecu** antes de assinar (painel 0),
-**vcan0** no barramento já assinado e com o ataque (painel 1), **vcan_car** com o que o carro
-recebe (painel 2) e o **painel do gateway** com os vereditos e alertas (painel 3). O painel 4
-dispara o ataque ao apertar ENTER. Há ainda uma janela `ids` com o detector `id_time` e uma
-janela `shell` livre (p.ex. para o `secoc/scripts/replay_fast.sh`). Precisa de `tmux` e
-can-utils; a subida das interfaces pede sudo, como o `up_secure.sh`.
-
-## Requisitos
-
-Os mesmos do projeto (conda env `n4s_env`, `python-can`, `cantools`) mais o `cryptography`
-(`secoc/requirements.txt`). A demo usa o can-utils (`candump`, `cansend`, `canplayer`).
+The same as the project (conda env `n4s_env`, `python-can`, `cantools`) plus `cryptography`
+(`secoc/requirements.txt`). The demo uses can-utils (`candump`, `cansend`, `canplayer`). The
+headless CARLA mode also needs the CARLA server (via `0_install_dependencies.sh`) and `Xvfb`.

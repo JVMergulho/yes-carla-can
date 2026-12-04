@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""TX adapter do SecOC-lite: ``vcan_ecu`` → [assina] → ``vcan0``.
+"""SecOC-lite TX adapter: ``vcan_ecu`` → [sign] → ``vcan0``.
 
-Lê o barramento privado do emissor (onde roda o ``vehicle_controls_module.py``),
-protege os IDs de atuação (frame de 8 bytes com FV + MAC) e publica no barramento
-compartilhado. Os demais IDs passam inalterados.
+Reads the sender's private bus (where ``vehicle_controls_module.py`` runs), protects
+the actuation IDs (8-byte frame with FV + MAC) and publishes on the shared bus. All
+other IDs pass through unchanged.
 
     python3 secoc/tx_adapter.py --key secoc/secoc.key --src vcan_ecu --dst vcan0
 """
@@ -26,9 +26,9 @@ from secoc.secoc import SecOC, load_dbc, load_key, protected_ids_from_dbc  # noq
 
 
 class TxAdapter:
-    """Repassa ``src`` → ``dst`` protegendo os IDs de ``secoc.protected_ids``.
+    """Forwards ``src`` → ``dst`` protecting the IDs in ``secoc.protected_ids``.
 
-    Com ``passthrough=True`` repassa tudo inalterado (mesma topologia, sem defesa).
+    With ``passthrough=True`` it forwards everything unchanged (same topology, no defense).
     ``on_forward(original, sent)`` é chamado após cada envio (usado pela avaliação).
     """
 
@@ -61,7 +61,7 @@ class TxAdapter:
             self.dst.send(out)
         except (can.CanError, ValueError) as exc:
             self.counters["errors"] += 1
-            print(f"[tx_adapter] erro ao repassar 0x{msg.arbitration_id:X}: {exc}", file=sys.stderr)
+            print(f"[tx_adapter] error forwarding 0x{msg.arbitration_id:X}: {exc}", file=sys.stderr)
             return
         if self.on_forward is not None:
             self.on_forward(msg, out)
@@ -91,8 +91,8 @@ class TxAdapter:
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="SecOC-lite TX adapter (vcan_ecu -> vcan0)")
     add_common_args(parser)
-    parser.add_argument("--src", default="vcan_ecu", help="barramento privado do emissor (padrão: vcan_ecu)")
-    parser.add_argument("--dst", default="vcan0", help="barramento compartilhado (padrão: vcan0)")
+    parser.add_argument("--src", default="vcan_ecu", help="sender's private bus (default: vcan_ecu)")
+    parser.add_argument("--dst", default="vcan0", help="shared bus (default: vcan0)")
     args = parser.parse_args(argv)
 
     db = load_dbc(args.dbc)
@@ -104,9 +104,9 @@ def main(argv=None) -> int:
     dst = open_bus(args.interface, args.dst)
     adapter = TxAdapter(src, dst, secoc, passthrough=args.passthrough)
 
-    mode = "PASSTHROUGH (sem defesa)" if args.passthrough else "SecOC"
+    mode = "PASSTHROUGH (no defense)" if args.passthrough else "SecOC"
     ids = " ".join(f"0x{i:03X}" for i in sorted(protected))
-    print(f"[tx_adapter] {args.src} -> {args.dst} | modo: {mode} | IDs protegidos: {ids}", flush=True)
+    print(f"[tx_adapter] {args.src} -> {args.dst} | mode: {mode} | protected IDs: {ids}", flush=True)
 
     signal.signal(signal.SIGTERM, lambda *_: adapter._stop.set())
     adapter.start()
@@ -117,8 +117,8 @@ def main(argv=None) -> int:
             if time.monotonic() - last >= 10:
                 last = time.monotonic()
                 c = adapter.counters
-                print(f"[tx_adapter] protegidos={c['protected']} repassados={c['forwarded']} "
-                      f"erros={c['errors']}", flush=True)
+                print(f"[tx_adapter] protected={c['protected']} forwarded={c['forwarded']} "
+                      f"errors={c['errors']}", flush=True)
     except KeyboardInterrupt:
         pass
     finally:
@@ -126,8 +126,8 @@ def main(argv=None) -> int:
         src.shutdown()
         dst.shutdown()
         c = adapter.counters
-        print(f"[tx_adapter] encerrado: protegidos={c['protected']} repassados={c['forwarded']} "
-              f"erros={c['errors']}", flush=True)
+        print(f"[tx_adapter] stopped: protected={c['protected']} forwarded={c['forwarded']} "
+              f"errors={c['errors']}", flush=True)
     return 0
 
 

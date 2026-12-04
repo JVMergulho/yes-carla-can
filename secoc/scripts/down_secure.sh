@@ -1,14 +1,14 @@
 #!/bin/bash
 # =============================================================================
-# down_secure.sh — derruba o ambiente iniciado pelo up_secure.sh.
+# down_secure.sh — tear down the environment started by up_secure.sh.
 #
-#   1. Para os processos do plugin (rx_gateway, tx_adapter)
-#   2. Chama o 2_down_environment.sh original (módulos, CARLA, vcan0/vcan1, AVTP)
-#   3. Remove vcan_ecu / vcan_car e descarrega o módulo vcan
+#   1. Stop the plugin processes (rx_gateway, tx_adapter)
+#   2. Call the original 2_down_environment.sh (modules, CARLA, vcan0/vcan1, AVTP)
+#   3. Remove vcan_ecu / vcan_car and unload the vcan module
 #
-# O 2_down_environment.sh tenta "modprobe -r vcan" enquanto vcan_ecu/vcan_car ainda
-# existem; o aviso "Module vcan is in use" que ele imprime é esperado e o passo 3
-# descarrega o módulo em seguida.
+# 2_down_environment.sh tries "modprobe -r vcan" while vcan_ecu/vcan_car still
+# exist; the "Module vcan is in use" warning it prints is expected and step 3
+# unloads the module right after.
 # =============================================================================
 
 SECOC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -18,10 +18,10 @@ CAN_ONLY=0
 
 usage() {
     cat <<EOF
-Uso: $0 [--can-only]
+Usage: $0 [--can-only]
 
-  --can-only   não chama o 2_down_environment.sh (use se subiu com --can-only
-               ou --interfaces-only); remove vcan0, vcan1 e o cangw aqui mesmo.
+  --can-only   don't call 2_down_environment.sh (use it if you brought up with --can-only
+               or --interfaces-only); removes vcan0, vcan1 and the cangw here.
 EOF
 }
 
@@ -29,7 +29,7 @@ for arg in "$@"; do
     case "$arg" in
         -h|--help) usage; exit 0 ;;
         --can-only) CAN_ONLY=1 ;;
-        *) echo "Argumento desconhecido: $arg"; usage; exit 1 ;;
+        *) echo "Unknown argument: $arg"; usage; exit 1 ;;
     esac
 done
 
@@ -41,18 +41,18 @@ for name in tx_adapter rx_gateway; do
     fi
     if [[ -n "${PID}" ]]; then
         kill ${PID} 2>/dev/null
-        echo "[secoc] ${name} (PID ${PID}) parado."
+        echo "[secoc] ${name} (PID ${PID}) stopped."
     else
-        echo "[secoc] ${name} não estava rodando."
+        echo "[secoc] ${name} was not running."
     fi
     rm -f "${LOG_DIR}/${name}.pid"
 done
 rm -f "${LOG_DIR}/rx_gateway.panel"
 
-# 2. ambiente original
+# 2. original environment
 if [[ ${CAN_ONLY} -eq 0 ]]; then
-    echo "[secoc] Chamando o 2_down_environment.sh original..."
-    echo "[secoc] (o aviso 'Module vcan is in use' é esperado: vcan_ecu/vcan_car saem no passo seguinte)"
+    echo "[secoc] Calling the original 2_down_environment.sh..."
+    echo "[secoc] (the 'Module vcan is in use' warning is expected: vcan_ecu/vcan_car are removed in the next step)"
     (cd "${PROJECT_ROOT}" && bash ./2_down_environment.sh)
 else
     sudo cangw -D -s vcan1 -d vcan0 -e 2>/dev/null || true
@@ -64,11 +64,11 @@ else
     sudo modprobe -r can-gw 2>/dev/null || true
 fi
 
-# 3. interfaces do plugin
+# 3. plugin interfaces
 for IF in vcan_ecu vcan_car; do
     sudo ip link set down "${IF}" 2>/dev/null || true
-    sudo ip link delete "${IF}" 2>/dev/null && echo "[secoc] ${IF} removida."
+    sudo ip link delete "${IF}" 2>/dev/null && echo "[secoc] ${IF} removed."
 done
 sudo modprobe -r vcan 2>/dev/null || true
 
-echo "[secoc] Ambiente SecOC-lite encerrado."
+echo "[secoc] SecOC-lite environment shut down."

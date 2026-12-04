@@ -1,15 +1,16 @@
 #!/usr/bin/env python3
-"""RX gateway do SecOC-lite: ``vcan0`` ⇄ ``vcan_car``.
+"""SecOC-lite RX gateway: ``vcan0`` ⇄ ``vcan_car``.
 
-* ``vcan0 → vcan_car``: repassa IDs protegidos **só se autênticos**, já sem FV/MAC e
-  com o DLC original do DBC; repassa IDs do DBC não protegidos; descarta IDs fora do
-  DBC (o que, de quebra, impede o ``KeyError`` do ``CAN_Network.recv_msg()``).
-* ``vcan_car → vcan0``: repassa a telemetria dos sensores do CARLA client, para que
-  ``candump vcan0`` e o IDS continuem vendo o tráfego completo.
+* ``vcan0 → vcan_car``: forwards protected IDs **only if authentic**, already without
+  FV/MAC and with the DBC's original DLC; forwards unprotected DBC IDs; drops IDs
+  outside the DBC (which, as a bonus, prevents the ``KeyError`` in
+  ``CAN_Network.recv_msg()``).
+* ``vcan_car → vcan0``: forwards the CARLA client's sensor telemetry, so that
+  ``candump vcan0`` and the IDS keep seeing the full traffic.
 
-Mostra um painel no terminal (aceitos/rejeitados por ID e motivo, alerta de ataque).
-No AUTOSAR, as falhas de verificação do SecOC alimentam o IdsM (Intrusion Detection
-System Manager); aqui o painel e o ``--log-csv`` fazem esse papel.
+Shows a terminal panel (accepted/rejected per ID and reason, attack alert). In AUTOSAR
+the SecOC verification failures feed the IdsM (Intrusion Detection System Manager);
+here the panel and ``--log-csv`` play that role.
 
     python3 secoc/rx_gateway.py --key secoc/secoc.key --bus vcan0 --car vcan_car
 """
@@ -118,7 +119,7 @@ class RxGateway:
             try:
                 self.car.send(out)
             except can.CanError as exc:
-                print(f"[rx_gateway] erro ao enviar para o carro: {exc}", file=sys.stderr)
+                print(f"[rx_gateway] error sending to the car: {exc}", file=sys.stderr)
         self.stats.record(msg.arbitration_id, verdict)
         if self._log is not None:
             self._log.writerow([f"{msg.timestamp:.6f}", f"0x{msg.arbitration_id:03X}", msg.dlc, verdict])
@@ -134,7 +135,7 @@ class RxGateway:
         try:
             self.bus.send(msg)
         except can.CanError as exc:
-            print(f"[rx_gateway] erro ao enviar telemetria: {exc}", file=sys.stderr)
+            print(f"[rx_gateway] error sending telemetry: {exc}", file=sys.stderr)
             return
         with self.stats.lock:
             self.stats.car_to_bus += 1
@@ -186,9 +187,9 @@ class RxGateway:
             by_id = {i: dict(c) for i, c in self.stats.by_id.items()}
             car_to_bus = self.stats.car_to_bus
 
-        mode = f"{R}PASSTHROUGH (sem defesa){X}" if self.passthrough else f"{G}SecOC ativo{X}"
-        lines = [sep, f" SecOC-lite RX gateway   modo: {mode}   tolerância: {self.secoc.tolerance_ms} ms", sep]
-        lines.append(f" {'ID':<6}{'mensagem':<21}{'aceitos':>9}{'malformed':>11}{'auth_fail':>11}{'replay':>9}")
+        mode = f"{R}PASSTHROUGH (no defense){X}" if self.passthrough else f"{G}SecOC active{X}"
+        lines = [sep, f" SecOC-lite RX gateway   mode: {mode}   tolerance: {self.secoc.tolerance_ms} ms", sep]
+        lines.append(f" {'ID':<6}{'message':<21}{'accepted':>9}{'malformed':>11}{'auth_fail':>11}{'replay':>9}")
         for can_id in sorted(i for i in by_id if i in self.secoc.protected_ids or self.passthrough):
             c = by_id[can_id]
             ok = c.get(Verdict.ACCEPTED, 0) + c.get(PASSTHROUGH, 0)
@@ -198,24 +199,24 @@ class RxGateway:
         rejected = sum(by_verdict.get(v, 0) for v in Verdict.REJECTIONS)
         lines.append(sep)
         lines.append(
-            f" aceitos: {G}{by_verdict.get(Verdict.ACCEPTED, 0)}{X}   "
-            f"não protegidos: {by_verdict.get(Verdict.NOT_PROTECTED, 0)}   "
-            f"rejeitados: {R if rejected else ''}{rejected}{X} "
+            f" accepted: {G}{by_verdict.get(Verdict.ACCEPTED, 0)}{X}   "
+            f"not protected: {by_verdict.get(Verdict.NOT_PROTECTED, 0)}   "
+            f"rejected: {R if rejected else ''}{rejected}{X} "
             f"(malformed {by_verdict.get(Verdict.MALFORMED, 0)}, "
             f"auth_failed {by_verdict.get(Verdict.AUTH_FAILED, 0)}, "
             f"replay {by_verdict.get(Verdict.REPLAY, 0)})"
         )
         unknown = {i: c[UNKNOWN_ID] for i, c in by_id.items() if c.get(UNKNOWN_ID)}
         unknown_str = ", ".join(f"0x{i:03X}={n}" for i, n in sorted(unknown.items())) or "-"
-        lines.append(f" fora do DBC (descartados): {Y if unknown else ''}{unknown_str}{X}")
-        lines.append(f" telemetria vcan_car -> vcan0: {C}{car_to_bus}{X}")
+        lines.append(f" outside DBC (dropped): {Y if unknown else ''}{unknown_str}{X}")
+        lines.append(f" telemetry vcan_car -> vcan0: {C}{car_to_bus}{X}")
         lines.append(sep)
         if recent:
             for can_id, n in recent.most_common(3):
-                lines.append(f" {R}[SecOC] ALERTA: {n} frames rejeitados em 0x{can_id:03X} "
-                             f"({self.name(can_id)}) nos últimos {self.stats.alert_window_s:g} s{X}")
+                lines.append(f" {R}[SecOC] ALERT: {n} frames rejected on 0x{can_id:03X} "
+                             f"({self.name(can_id)}) in the last {self.stats.alert_window_s:g} s{X}")
         else:
-            lines.append(f" {G}[SecOC] nenhuma rejeição nos últimos {self.stats.alert_window_s:g} s{X}")
+            lines.append(f" {G}[SecOC] no rejections in the last {self.stats.alert_window_s:g} s{X}")
         lines.append(sep)
         return lines
 
@@ -254,16 +255,16 @@ def write_panel(path, lines) -> None:
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="SecOC-lite RX gateway (vcan0 <-> vcan_car)")
     add_common_args(parser)
-    parser.add_argument("--bus", default="vcan0", help="barramento compartilhado (padrão: vcan0)")
-    parser.add_argument("--car", default="vcan_car", help="barramento privado do receptor (padrão: vcan_car)")
+    parser.add_argument("--bus", default="vcan0", help="shared bus (default: vcan0)")
+    parser.add_argument("--car", default="vcan_car", help="receiver's private bus (default: vcan_car)")
     parser.add_argument("--tolerance-ms", type=int, default=DEFAULT_TOLERANCE_MS,
-                        help=f"janela de freshness em ms, < 128 (padrão: {DEFAULT_TOLERANCE_MS})")
-    parser.add_argument("--alert-window", type=float, default=2.0, help="janela do alerta em s (padrão: 2)")
-    parser.add_argument("--log-csv", default=None, help="grava uma linha por frame (timestamp, ID, veredito)")
+                        help=f"freshness window in ms, < 128 (default: {DEFAULT_TOLERANCE_MS})")
+    parser.add_argument("--alert-window", type=float, default=2.0, help="alert window in s (default: 2)")
+    parser.add_argument("--log-csv", default=None, help="write one line per frame (timestamp, ID, verdict)")
     parser.add_argument("--no-dashboard", action="store_true",
-                        help="não desenha o painel; imprime um resumo a cada 10 s (útil em logs)")
+                        help="don't draw the panel; print a summary every 10 s (useful in logs)")
     parser.add_argument("--panel-file", default=None,
-                        help="grava o painel neste arquivo a cada 0,5 s (veja secoc/panel.py)")
+                        help="write the panel to this file every 0.5 s (see secoc/panel.py)")
     args = parser.parse_args(argv)
 
     db = load_dbc(args.dbc)
@@ -278,8 +279,8 @@ def main(argv=None) -> int:
 
     stop = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop.set())
-    print(f"[rx_gateway] {args.bus} <-> {args.car} | modo: "
-          f"{'PASSTHROUGH (sem defesa)' if args.passthrough else 'SecOC'}", flush=True)
+    print(f"[rx_gateway] {args.bus} <-> {args.car} | mode: "
+          f"{'PASSTHROUGH (no defense)' if args.passthrough else 'SecOC'}", flush=True)
     gw.start()
     dash = Dashboard()
     last_summary = time.monotonic()
@@ -292,8 +293,8 @@ def main(argv=None) -> int:
                         summary = dict(gw.stats.by_verdict)
                     print(f"[rx_gateway] {summary}", flush=True)
                     for can_id, n in gw.stats.recent_rejections().most_common(3):
-                        print(f"[SecOC] ALERTA: {n} frames rejeitados em 0x{can_id:03X} "
-                              f"nos últimos {args.alert_window:g} s", flush=True)
+                        print(f"[SecOC] ALERT: {n} frames rejected on 0x{can_id:03X} "
+                              f"in the last {args.alert_window:g} s", flush=True)
             else:
                 dash.render(gw.dashboard_lines())
             if args.panel_file:

@@ -1,24 +1,24 @@
 #!/usr/bin/env bash
 # =============================================================================
-# replay_fast.sh — demonstra a defesa de REPLAY do SecOC-lite ao vivo.
+# replay_fast.sh — demonstrate the SecOC-lite REPLAY defense live.
 #
-# O replay com `canplayer` (ver README) reinjeta uma captura segundos depois, e o
-# gateway o barra como `auth_failed`: o FV já saiu da janela de ±100 ms e o MAC
-# reconstruído não confere. Este script mostra o outro caso, o replay *rápido*:
-# captura um frame assinado do barramento e o reinjeta em milissegundos, ainda
-# dentro da janela. Aí o MAC confere, mas o FV não é novo, e o gateway o barra
-# como `REPLAY` — a única defesa que pega esse caso. É o equivalente ao vivo do
-# cenário `replay_fast` do evaluate.py.
+# The canplayer replay (see README) reinjects a capture seconds later, and the
+# gateway blocks it as `auth_failed`: the FV has left the ±100 ms window and the
+# reconstructed MAC doesn't match. This script shows the other case, the *fast* replay:
+# it captures a signed frame off the bus and reinjects it within milliseconds, still
+# inside the window. There the MAC matches but the FV is not new, so the gateway blocks it
+# as `REPLAY` — the only defense that catches this case. It's the live equivalent of the
+# `replay_fast` scenario in evaluate.py.
 #
-# Usa só candump + cansend (como o handoff pede para replay); não injeta nada
-# forjado, só reenvia frames legítimos que já passaram pelo barramento.
+# Uses only candump + cansend (as the handoff asks for replay); it injects nothing
+# forged, only resends legit frames that already crossed the bus.
 #
-# Rode num Linux com a demo em modo SecOC no ar (p.ex. via secoc/scripts/tmux_demo.sh):
-#     secoc/scripts/replay_fast.sh              # 0x604 (hand_brake), 200 reenvios
-#     secoc/scripts/replay_fast.sh 601 100      # outro ID, N reenvios
-#     COUNT=0 secoc/scripts/replay_fast.sh      # sem fim (Ctrl+C para parar)
+# Run on a Linux box with the demo up in SecOC mode (e.g. via secoc/scripts/tmux_demo.sh):
+#     secoc/scripts/replay_fast.sh              # 0x604 (hand_brake), 200 resends
+#     secoc/scripts/replay_fast.sh 601 100      # another ID, N resends
+#     COUNT=0 secoc/scripts/replay_fast.sh      # endless (Ctrl+C to stop)
 #
-# Variáveis: BUS (padrão vcan0), ATTACKER (padrão vcan1).
+# Variables: BUS (default vcan0), ATTACKER (default vcan1).
 # =============================================================================
 set -euo pipefail
 
@@ -27,20 +27,20 @@ COUNT="${2:-${COUNT:-200}}"
 BUS="${BUS:-vcan0}"
 ATTACKER="${ATTACKER:-vcan1}"
 
-command -v candump >/dev/null || { echo "candump não encontrado (instale can-utils)."; exit 1; }
-command -v cansend >/dev/null || { echo "cansend não encontrado (instale can-utils)."; exit 1; }
+command -v candump >/dev/null || { echo "candump not found (install can-utils)."; exit 1; }
+command -v cansend >/dev/null || { echo "cansend not found (install can-utils)."; exit 1; }
 
-echo "Replay rápido de 0x${ID}: captura em ${BUS}, reinjeta em ${ATTACKER} dentro da janela de freshness."
-[[ "${COUNT}" == "0" ]] && echo "(sem limite; Ctrl+C para parar)" || echo "(${COUNT} reenvios)"
+echo "Fast replay of 0x${ID}: capture on ${BUS}, reinject on ${ATTACKER} inside the freshness window."
+[[ "${COUNT}" == "0" ]] && echo "(no limit; Ctrl+C to stop)" || echo "(${COUNT} resends)"
 
 i=0
 while [[ "${COUNT}" == "0" || ${i} -lt ${COUNT} ]]; do
-    # -L: formato de log "(ts) iface ID#DADOS"; o 3o campo (ID#DADOS) já é o que
-    # o cansend espera. -n 1: pega o próximo frame do ID e sai. A captura e o
-    # reenvio ocorrem em poucos ms, bem abaixo da tolerância de 100 ms do FV.
+    # -L: log format "(ts) iface ID#DATA"; the 3rd field (ID#DATA) is exactly what
+    # cansend expects. -n 1: grab the next frame of that ID and exit. Capture and
+    # resend happen within a few ms, well below the FV's 100 ms tolerance.
     frame=$(candump -n 1 -L "${BUS},${ID}:7FF" | awk '{print $3}')
     [[ -n "${frame}" ]] && cansend "${ATTACKER}" "${frame}"
     i=$((i + 1))
 done
 
-echo "Fim. No painel do gateway, a coluna 'replay' de 0x${ID} deve ter subido."
+echo "Done. In the gateway panel, the 'replay' column for 0x${ID} should have risen."
