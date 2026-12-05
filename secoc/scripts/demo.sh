@@ -18,7 +18,7 @@
 # (pygame + tkinter); nothing shows on screen. Needs CARLA installed (0_install).
 #
 # Variables: PYTHON, CARLA_FOLDER_NAME, MAP (default Town01), DISPLAY_NUM (Xvfb :99),
-#            RES (client window size, default 320x240; use 1280x720 to record),
+#            RES (passed to the client as --res; the client window itself is sized to half the screen),
 #            DRIVE_LOG (capture used as the driver).
 # =============================================================================
 set -uo pipefail
@@ -31,7 +31,7 @@ CARLA_FOLDER_NAME="${CARLA_FOLDER_NAME:-carla-0-9-15}"
 DRIVE_LOG="${DRIVE_LOG:-data/candump-2026-04-17_225932.log}"
 DISPLAY_NUM="${DISPLAY_NUM:-:99}"
 MAP="${MAP:-Town01}"
-RES="${RES:-320x240}"    # CARLA client window size (use 1280x720 for a VNC/recorded demo)
+RES="${RES:-320x240}"    # --res for CARLA_client_module.py (its window is half the screen size)
 AVTP_DIR="${PROJECT_ROOT}/avtp_network"
 
 MODE="headless"          # headless | gui | nocarla
@@ -58,28 +58,41 @@ cd "${PROJECT_ROOT}" || exit 1
 mkdir -p "${LOG_DIR}"
 
 # -- Python (same criterion as up_secure.sh) --------------------------------
-resolve_python() {
+resolve_python() {  # PYTHON > active env > standard conda paths > conda env list > ~/venv > python3
+    local env="${CONDA_ENV_NAME:-n4s_env}" p
     if [[ -n "${PYTHON:-}" ]]; then echo "${PYTHON}"; return; fi
-    if [[ -n "${CONDA_PREFIX:-}" && "${CONDA_DEFAULT_ENV:-}" == "${CONDA_ENV_NAME:-n4s_env}" ]]; then
+    if [[ "${CONDA_DEFAULT_ENV:-}" == "${env}" && -x "${CONDA_PREFIX:-}/bin/python" ]]; then
         echo "${CONDA_PREFIX}/bin/python"; return
     fi
-    local p
-    p=$(conda env list 2>/dev/null | grep -E "^${CONDA_ENV_NAME:-n4s_env}[[:space:]]" | awk '{print $NF"/bin/python"}')
-    [[ -n "${p}" && -f "${p}" ]] && { echo "${p}"; return; }
-    command -v python || command -v python3
+    for p in "$HOME/miniconda3" "$HOME/anaconda3" "$HOME/miniforge3" /opt/conda; do
+        [[ -x "${p}/envs/${env}/bin/python" ]] && { echo "${p}/envs/${env}/bin/python"; return; }
+    done
+    p=$(conda env list 2>/dev/null | awk -v n="${env}" '$1==n {print $NF"/bin/python"}')
+    [[ -n "${p}" && -x "${p}" ]] && { echo "${p}"; return; }
+    [[ -x "$HOME/venv/bin/python" ]] && { echo "$HOME/venv/bin/python"; return; }
+    command -v python3 || command -v python
 }
 PYEXE="$(resolve_python)"
 
 # -- cleanup ----------------------------------------------------------------
 stop_all() {
     echo "[demo] stopping..."
+    # "[x]yz" patterns: under sudo, a plain "pkill -f xyz" also matches the parent
+    # "sudo pkill -f xyz" process, which then takes pkill down before it signals the target.
     kill "$(cat "${LOG_DIR}/driver.pid" 2>/dev/null)" 2>/dev/null || true
-    sudo pkill -f cyberattacks_module 2>/dev/null || true
-    sudo pkill -f CARLA_client_module 2>/dev/null || true
-    pkill -f vehicle_controls_module 2>/dev/null || true
-    pkill -f canplayer 2>/dev/null || true
-    sudo pkill -f "CarlaUE4" 2>/dev/null || true
-    sudo pkill -f "Xvfb ${DISPLAY_NUM}" 2>/dev/null || true
+    sudo pkill -f "[c]yberattacks_module" 2>/dev/null || true
+    sudo pkill -f "[C]ARLA_client_module" 2>/dev/null || true
+    pkill -f "[v]ehicle_controls_module" 2>/dev/null || true
+    pkill -f "[c]anplayer" 2>/dev/null || true
+    sudo pkill -f "[C]arlaUE4" 2>/dev/null || true
+    sudo pkill -f "[X]vfb ${DISPLAY_NUM}" 2>/dev/null || true
+    # CARLA can take a while to honour SIGTERM; force it after ~10 s
+    for _ in $(seq 10); do
+        pgrep -f "[C]arlaUE4|[C]ARLA_client_module" >/dev/null || break
+        sleep 1
+    done
+    sudo pkill -9 -f "[C]ARLA_client_module" 2>/dev/null || true
+    sudo pkill -9 -f "[C]arlaUE4" 2>/dev/null || true
     "${SCRIPTS_DIR}/down_secure.sh" --can-only 2>/dev/null || true
     echo "[demo] done."
 }
@@ -89,7 +102,7 @@ if [[ ${STOP} -eq 1 ]]; then stop_all; exit 0; fi
 start_driver() {
     command -v canplayer >/dev/null || { echo "[demo] canplayer (can-utils) not found."; return 1; }
     pkill -f canplayer 2>/dev/null || true; sleep 0.5
-    nohup canplayer -I "${DRIVE_LOG}" -l i vcan_ecu=vcan0 > "${LOG_DIR}/driver.log" 2>&1 &
+    nohup setsid canplayer -I "${DRIVE_LOG}" -l i vcan_ecu=vcan0 < /dev/null > "${LOG_DIR}/driver.log" 2>&1 &
     echo $! > "${LOG_DIR}/driver.pid"
     echo "[demo] driver (replay loop) on vcan_ecu — PID $!"
 }
@@ -98,9 +111,9 @@ start_driver() {
 start_keyboard() {
     pkill -f vehicle_controls_module 2>/dev/null || true; sleep 1
     DISPLAY="${DISPLAY_NUM}" xhost +SI:localuser:root >/dev/null 2>&1 || true
-    nohup env DISPLAY="${DISPLAY_NUM}" PYTHONPATH=. "${PYEXE}" \
+    nohup setsid env DISPLAY="${DISPLAY_NUM}" PYTHONPATH=. "${PYEXE}" \
         "${PROJECT_ROOT}/vehicle_controls_module.py" --dbc data/carla.dbc --vcan vcan_ecu \
-        > "${LOG_DIR}/vehicle_controls.log" 2>&1 &
+        < /dev/null > "${LOG_DIR}/vehicle_controls.log" 2>&1 &
     echo "[demo] keyboard driver up on ${DISPLAY_NUM} — click the 'Vehicle Controls' window (W/A/S/D, SPACE=handbrake)"
 }
 
@@ -111,7 +124,9 @@ carla_up() {
 
     if ! pgrep -f "CarlaUE4-Linux-Shipping" >/dev/null 2>&1; then
         echo "[demo] starting the CARLA server (headless)..."
-        nohup "${carla_sh}" -RenderOffScreen -quality-level=Low -nosound > "${LOG_DIR}/carla.log" 2>&1 &
+        # setsid everywhere: background jobs get their own session, so a Ctrl+C in this
+        # terminal (e.g. on the panel) never reaches them
+        nohup setsid "${carla_sh}" -RenderOffScreen -quality-level=Low -nosound < /dev/null > "${LOG_DIR}/carla.log" 2>&1 &
     fi
     echo "[demo] waiting for the CARLA server to respond..."
     for i in $(seq 40); do
@@ -130,8 +145,8 @@ carla_up() {
     # Virtual display (the client opens a pygame/tkinter window) — nothing shows on screen.
     if ! (DISPLAY="${DISPLAY_NUM}" xdpyinfo >/dev/null 2>&1); then
         command -v Xvfb >/dev/null || { echo "[demo] Xvfb not found (sudo apt-get install xvfb)."; exit 1; }
-        sudo pkill -f "Xvfb ${DISPLAY_NUM}" 2>/dev/null || true; sleep 1
-        sudo nohup Xvfb "${DISPLAY_NUM}" -screen 0 1280x720x24 -ac > "${LOG_DIR}/xvfb.log" 2>&1 &
+        sudo pkill -f "[X]vfb ${DISPLAY_NUM}" 2>/dev/null || true; sleep 1
+        nohup setsid sudo -n Xvfb "${DISPLAY_NUM}" -screen 0 1280x720x24 -ac < /dev/null > "${LOG_DIR}/xvfb.log" 2>&1 &
         sleep 2
     fi
 
@@ -142,9 +157,11 @@ carla_up() {
     DISPLAY="${DISPLAY_NUM}" xhost +SI:localuser:root >/dev/null 2>&1 || true
     if ! pgrep -f CARLA_client_module >/dev/null 2>&1; then
         echo "[demo] starting the CARLA client on ${DISPLAY_NUM} (${RES})..."
-        nohup sudo -E env DISPLAY="${DISPLAY_NUM}" PYTHONPATH=. "${PYEXE}" \
+        # setsid: no controlling terminal, so sudo (Ubuntu's "Defaults use_pty") cannot
+        # leave the terminal this script runs in stuck in raw mode
+        nohup setsid sudo -n -E env DISPLAY="${DISPLAY_NUM}" PYTHONPATH=. "${PYEXE}" \
             "${PROJECT_ROOT}/CARLA_client_module.py" --vcan vcan_car --res "${RES}" \
-            > "${LOG_DIR}/client.log" 2>&1 &
+            < /dev/null > "${LOG_DIR}/client.log" 2>&1 &
     fi
     echo "[demo] waiting for the vehicle to appear in the world..."
     local n=0

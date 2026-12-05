@@ -25,9 +25,21 @@ set -euo pipefail
 
 SESSION="${SESSION:-secoc}"
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-if [[ -n "${PYTHON:-}" ]]; then PY="${PYTHON}"
-elif [[ -x "${HOME}/venv/bin/python" ]]; then PY="${HOME}/venv/bin/python"
-else PY="python3"; fi
+resolve_python() {  # PYTHON > active env > standard conda paths > conda env list > ~/venv > python3
+    local env="${CONDA_ENV_NAME:-n4s_env}" p
+    if [[ -n "${PYTHON:-}" ]]; then echo "${PYTHON}"; return; fi
+    if [[ "${CONDA_DEFAULT_ENV:-}" == "${env}" && -x "${CONDA_PREFIX:-}/bin/python" ]]; then
+        echo "${CONDA_PREFIX}/bin/python"; return
+    fi
+    for p in "$HOME/miniconda3" "$HOME/anaconda3" "$HOME/miniforge3" /opt/conda; do
+        [[ -x "${p}/envs/${env}/bin/python" ]] && { echo "${p}/envs/${env}/bin/python"; return; }
+    done
+    p=$(conda env list 2>/dev/null | awk -v n="${env}" '$1==n {print $NF"/bin/python"}')
+    [[ -n "${p}" && -x "${p}" ]] && { echo "${p}"; return; }
+    [[ -x "$HOME/venv/bin/python" ]] && { echo "$HOME/venv/bin/python"; return; }
+    command -v python3 || command -v python
+}
+PY="$(resolve_python)"
 LOG="data/candump-2026-04-17_225932.log"
 MODE_ARGS=()
 ATTACH=1

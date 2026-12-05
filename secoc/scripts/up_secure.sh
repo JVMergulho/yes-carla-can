@@ -76,16 +76,21 @@ mkdir -p "${LOG_DIR}"
 
 # Same criterion as 1_up_environment.sh to find the conda env's Python
 # (PYTHON=/path/python forces a specific interpreter)
-if [[ -n "${PYTHON:-}" ]]; then
-    PYTHON_EXEC="${PYTHON}"
-elif [[ -n "${CONDA_PREFIX}" && "${CONDA_DEFAULT_ENV}" == "${CONDA_ENV_NAME}" ]]; then
-    PYTHON_EXEC="${CONDA_PREFIX}/bin/python"
-else
-    PYTHON_EXEC=$(conda env list 2>/dev/null | grep -E "^${CONDA_ENV_NAME}[[:space:]]" | awk '{print $NF"/bin/python"}')
-fi
-if [[ -z "${PYTHON_EXEC}" || ! -f "${PYTHON_EXEC}" ]]; then
-    PYTHON_EXEC=$(command -v python || command -v python3)
-fi
+resolve_python() {  # PYTHON > active env > standard conda paths > conda env list > ~/venv > python3
+    local env="${CONDA_ENV_NAME}" p
+    if [[ -n "${PYTHON:-}" ]]; then echo "${PYTHON}"; return; fi
+    if [[ "${CONDA_DEFAULT_ENV:-}" == "${env}" && -x "${CONDA_PREFIX:-}/bin/python" ]]; then
+        echo "${CONDA_PREFIX}/bin/python"; return
+    fi
+    for p in "$HOME/miniconda3" "$HOME/anaconda3" "$HOME/miniforge3" /opt/conda; do
+        [[ -x "${p}/envs/${env}/bin/python" ]] && { echo "${p}/envs/${env}/bin/python"; return; }
+    done
+    p=$(conda env list 2>/dev/null | awk -v n="${env}" '$1==n {print $NF"/bin/python"}')
+    [[ -n "${p}" && -x "${p}" ]] && { echo "${p}"; return; }
+    [[ -x "$HOME/venv/bin/python" ]] && { echo "$HOME/venv/bin/python"; return; }
+    command -v python3 || command -v python
+}
+PYTHON_EXEC="$(resolve_python)"
 echo "[secoc] Python: ${PYTHON_EXEC}"
 
 # ---------------------------------------------------------------------------
@@ -111,7 +116,7 @@ if [[ ${CAN_ONLY} -eq 0 ]]; then
     fi
 
     echo "[secoc] Starting the CARLA server..."
-    ./${CARLA_FOLDER_NAME}/CarlaUE4.sh -RenderOffScreen -quality-level=Low -nosound 2>/dev/null &
+    setsid ./${CARLA_FOLDER_NAME}/CarlaUE4.sh -RenderOffScreen -quality-level=Low -nosound < /dev/null 2>/dev/null &
 
     # The CARLA client's camera (sensors/camera.py) does sys.exit(1) if veth-s doesn't exist:
     # the AVTP network is required for the client to come up.
@@ -158,7 +163,8 @@ start_bg() {  # nome, comando...
         echo "[secoc] ${name} already running (PID ${old_pid}); stopping before restart."
         kill "${old_pid}" 2>/dev/null; sleep 0.5
     fi
-    nohup "$@" > "${LOG_DIR}/${name}.log" 2>&1 &
+    # setsid: own session, so a Ctrl+C in this terminal does not reach the plugin
+    nohup setsid "$@" < /dev/null > "${LOG_DIR}/${name}.log" 2>&1 &
     echo $! > "${LOG_DIR}/${name}.pid"
     echo "[secoc] ${name} started (PID $!, log in secoc/logs/${name}.log)"
 }
@@ -202,10 +208,12 @@ if [[ ${CAN_ONLY} -eq 0 ]]; then
     read -r -p "Press [ENTER] HERE after starting the receiver to bring up the CARLA clients..."
 
     echo "[secoc] Starting the CARLA client on ${CAR_IF}..."
-    sudo -E "${PYTHON_EXEC}" "${PROJECT_ROOT}/CARLA_client_module.py" "${CLIENT_ARGS[@]}" &
+    # setsid: without a controlling terminal, sudo ("Defaults use_pty") cannot leave this
+    # terminal in raw mode while the client runs
+    setsid sudo -E "${PYTHON_EXEC}" "${PROJECT_ROOT}/CARLA_client_module.py" "${CLIENT_ARGS[@]}" < /dev/null &
 
     echo "[secoc] Starting vehicle controls on ${ECU_IF}..."
-    sudo "${PYTHON_EXEC}" "${PROJECT_ROOT}/vehicle_controls_module.py" --dbc "${DBC_PATH}" --vcan "${ECU_IF}" &
+    setsid sudo "${PYTHON_EXEC}" "${PROJECT_ROOT}/vehicle_controls_module.py" --dbc "${DBC_PATH}" --vcan "${ECU_IF}" < /dev/null &
     sleep 2
 fi
 
