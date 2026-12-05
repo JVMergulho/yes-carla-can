@@ -93,15 +93,59 @@ free `shell` window (e.g. for `replay_fast.sh`).
 
 ### 4. Replay (demonstrates the freshness defense)
 
+Run these on the Linux machine where the demo is up, with the gateway panel open. Captures
+are taken on `vcan0` (the bus, frames already signed) and reinjected through the attacker
+interface: `vcan1=vcan0` makes `canplayer` send on `vcan1`, and `cangw` forwards to `vcan0`.
+
+#### 4a. Single ID (hand brake, 0x604)
+
+With the demo in SecOC mode (`demo.sh --gui` to drive with the keyboard, or `tmux_demo.sh`):
+
 ```bash
-candump -f /tmp/replay.log vcan0,604:7FF               # capture while holding SPACE; Ctrl+C
+candump -L vcan0,604:7FF > /tmp/replay.log             # capture while holding SPACE; Ctrl+C
 canplayer -I /tmp/replay.log -l i -t -g 1 vcan1=vcan0  # late replay: lands in auth_failed
 secoc/scripts/replay_fast.sh                           # fast replay: lands in replay (repeated FV)
+COUNT=0 secoc/scripts/replay_fast.sh                   # same, endless (Ctrl+C)
 ```
 
-`canplayer` reinjects seconds later (FV outside the window → `auth_failed`); `replay_fast.sh`
-captures and reinjects within milliseconds, inside the window, triggering the freshness defense
-(`replay`).
+`canplayer` reinjects seconds later (`-l i` loops forever, `-t -g 1` ignores the original
+timing and sends one frame per ms): the FV is outside the ±100 ms window, so the
+reconstructed MAC doesn't match → `auth_failed`. `replay_fast.sh` captures and reinjects within
+milliseconds, inside the window: the MAC matches but the FV is not new → `replay`. In both
+cases nothing reaches `vcan_car`. Running the same commands with `demo.sh --passthrough`
+(capture taken while holding SPACE) engages the hand brake.
+
+Without the keyboard (`tmux_demo.sh`), every 0x604 in the driver log is `00`. The replay is
+still counted by the panel, but there is no visible effect on the car.
+
+#### 4b. Whole drive (the car repeats your maneuver)
+
+Record your own driving controls and reinject them later. This needs the CARLA window and the
+keyboard (`demo.sh --gui`, display/VNC).
+
+**Without defense:**
+```bash
+secoc/scripts/demo.sh --gui --passthrough
+candump -L vcan0,600:7F8,60C:7FE > /tmp/drive.log   # drive ~15-20 s with the keyboard; Ctrl+C
+# stop the car and release the keys, then:
+canplayer -I /tmp/drive.log vcan1=vcan0             # the car repeats the maneuver on its own
+```
+
+The filter `600:7F8` takes 0x600–0x607 (the driving controls) and `60C:7FE` takes 0x60C–0x60D
+(doors, etc.). `>` overwrites the file on each capture. Without `-t`, `canplayer` keeps the
+original timing, so the replay plays back at the speed you drove.
+
+**With SecOC:**
+```bash
+secoc/scripts/demo.sh --stop && secoc/scripts/demo.sh --gui
+candump -L vcan0,600:7F8,60C:7FE > /tmp/drive_secoc.log   # drive again; Ctrl+C
+canplayer -I /tmp/drive_secoc.log vcan1=vcan0             # the car stays still
+```
+
+Capture again in SecOC mode rather than reusing `/tmp/drive.log`. That file holds frames
+without a MAC, and rejecting them proves nothing about replay. The new capture holds
+**legitimate, signed** frames. They are still rejected because their FVs are stale: the panel
+counts them in `auth_failed` for every replayed ID, and nothing reaches `vcan_car`.
 
 ### 5. Quick test without CARLA (Checkpoint 2)
 
